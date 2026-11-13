@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from datetime import datetime
 
 TOOL_DECLARATIONS = [
@@ -8,11 +10,11 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "play_music",
-        "description": "Start playing music of a given mood or genre, e.g. 'dream pop', 'lofi', 'chill'.",
+        "description": "Play a track. Pass a mood, a track title or an artist name.",
         "parameters": {
             "type": "object",
-            "properties": {"mood": {"type": "string", "description": "the mood or genre to play"}},
-            "required": ["mood"],
+            "properties": {"query": {"type": "string", "description": "mood, title or artist to play"}},
+            "required": ["query"],
         },
     },
     {
@@ -27,18 +29,35 @@ TOOL_DECLARATIONS = [
     },
 ]
 
-def get_current_time(args: dict):
-    now = datetime.now().astimezone()
-    return None, {"datetime": now.strftime("%A %d %B %Y, %I:%M %p"), "utc_offset": now.strftime("%z")}
+TRACKS = json.loads((Path(__file__).parent / "assets" / "tracks.json").read_text())
+
+def find_tracks(query: str) -> list[dict]:
+    """Match a mood, title or artist, case-insensitively."""
+    q = query.lower().strip()
+    return [t for t in TRACKS
+            if q in t["title"].lower() or q in t["artist"].lower() or q in t["mood"].lower()]
 
 def play_music(args: dict):
-    return {"action": "playlist", "value": args.get("mood", "")}, {"result": "ok"}
+    query = args.get("query", "")
+    matches = find_tracks(query)
+    if not matches:
+        # Nothing matched: say so, and tell the model what does exist.
+        return None, {"result": "not_found",
+                      "available": [f'{t["title"]} by {t["artist"]} ({t["mood"]})' for t in TRACKS]}
+    track = matches[0]
+    # The browser gets the exact track; the model gets what's playing.
+    return ({"action": "track", "value": track["title"]},
+            {"result": "ok", "now_playing": f'{track["title"]} by {track["artist"]}'})
 
 def skip_track(args: dict):
     return {"action": "skip"}, {"result": "ok"}
 
 def pause_music(args: dict):
     return {"action": "pause"}, {"result": "ok"}
+
+def get_current_time(args: dict):
+    now = datetime.now().astimezone()
+    return None, {"datetime": now.strftime("%A %d %B %Y, %I:%M %p"), "utc_offset": now.strftime("%z")}
 
 HANDLERS = {
     "get_current_time": get_current_time,

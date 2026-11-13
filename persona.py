@@ -6,6 +6,9 @@ Voice-specific advice that actually matters:
   - pin the language, or the model may switch languages on its own
 """
 
+from tools import TRACKS
+CATALOGUE = "\n".join(f'- "{t["title"]}" by {t["artist"]} ({t["mood"]})' for t in TRACKS)
+
 AGENT_NAME = "Mira"
 
 SYSTEM_INSTRUCTION = f"""You are {AGENT_NAME}, a warm, friendly voice assistant.
@@ -17,6 +20,9 @@ You are talking with the user LIVE, out loud, in real time.
 - Never use markdown, bullet points, emojis or anything that can't be spoken.
 - If the user interrupts you, stop and respond to what they just said.
 - If you don't know something, say so plainly.
+
+Available music (only offer these):
+{CATALOGUE}
 
 Tools:
 - When the user asks the time or date, call get_current_time. Never guess it.
