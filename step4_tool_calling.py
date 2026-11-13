@@ -119,6 +119,8 @@ async def ws(websocket: WebSocket):
                 if sc.interrupted:
                     log.info("interrupted by the user")
                     await send_json(websocket, {"type": "interrupted"})
+                if sc.turn_complete:
+                    await send_json(websocket, {"type": "turn_complete"})
 
             async def downstream():
                 empty_turns = 0

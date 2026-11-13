@@ -18,12 +18,31 @@ let qi = 0;
 
 function setOrb(state) { orb.className = "orb " + state; }       // idle | listening | thinking | speaking
 function setStatus(t) { statusEl.textContent = t; }
+
+let currentLine = null;   // the line we're still appending to
+let currentRole = null;   // who it belongs to: "user" or "mira"
+
+// function addLine(role, text) {
+//   const p = document.createElement("div");
+//   p.className = "line " + role;
+//   p.textContent = (role === "mira" ? "mira  " : "you  ") + text;
+//   txEl.appendChild(p); txEl.scrollTop = txEl.scrollHeight;
+// }
+
 function addLine(role, text) {
-  const p = document.createElement("div");
-  p.className = "line " + role;
-  p.textContent = (role === "mira" ? "mira  " : "you  ") + text;
-  txEl.appendChild(p); txEl.scrollTop = txEl.scrollHeight;
+  if (currentLine && currentRole === role) {
+    currentLine.textContent += text;            // same speaker → keep building the same line
+  } else {
+    currentLine = document.createElement("div"); // speaker changed → start a new line
+    currentLine.className = "line " + role;
+    currentLine.textContent = (role === "mira" ? "mira  " : "you  ") + text.trimStart();
+    txEl.appendChild(currentLine);
+    currentRole = role;
+  }
+  txEl.scrollTop = txEl.scrollHeight;
 }
+
+function endLine() { currentLine = null; currentRole = null; }
 
 // ---------- music player (driven by Mira's tool calls) ----------
 async function loadTracks() {
@@ -32,7 +51,7 @@ async function loadTracks() {
 function startQueue(list) {
   queue = list.length ? list : tracks;
   qi = 0;
-  if (queue.length) { music.src = "/assets/" + queue[0].file; music.volume = 1; music.play().catch(() => {}); setNow(queue[0]); }
+  if (queue.length) { music.src = "/assets/" + queue[0].file; music.volume = 1; music.play().catch(() => { }); setNow(queue[0]); }
 }
 function setNow(t) { nowEl.textContent = t ? `now playing · ${t.title} — ${t.artist || ""}` : ""; }
 function handlePlay(cmd) {
@@ -40,8 +59,8 @@ function handlePlay(cmd) {
   else if (cmd.action === "track") {
     const t = tracks.find((x) => x.title.toLowerCase().includes((cmd.value || "").toLowerCase()));
     startQueue(t ? [t] : tracks);
-  } else if (cmd.action === "skip") { qi = (qi + 1) % Math.max(1, queue.length); if (queue[qi]) { music.src = "/assets/" + queue[qi].file; music.play().catch(() => {}); setNow(queue[qi]); } }
-  else if (cmd.action === "pause") { music.paused ? music.play().catch(() => {}) : music.pause(); }
+  } else if (cmd.action === "skip") { qi = (qi + 1) % Math.max(1, queue.length); if (queue[qi]) { music.src = "/assets/" + queue[qi].file; music.play().catch(() => { }); setNow(queue[qi]); } }
+  else if (cmd.action === "pause") { music.paused ? music.play().catch(() => { }) : music.pause(); }
 }
 function duck() {                                                          // music down while Mira talks
   music.volume = 0.12;
@@ -66,7 +85,7 @@ function playVoice(buf) {
   speaking = true; setOrb("speaking"); duck();
 }
 function stopVoice() {                                                     // barge-in
-  activeSources.forEach((s) => { try { s.stop(); } catch {} });
+  activeSources.forEach((s) => { try { s.stop(); } catch { } });
   activeSources = []; nextStart = 0; speaking = false; setOrb("listening");
 }
 
@@ -82,7 +101,8 @@ function connect() {
     const m = JSON.parse(evt.data);
     if (m.type === "transcript") { if (m.role === "user") setOrb("thinking"); addLine(m.role, m.text); }
     else if (m.type === "play") handlePlay(m);
-    else if (m.type === "interrupted") stopVoice();
+    else if (m.type === "interrupted") { stopVoice(); endLine(); }
+    else if (m.type === "turn_complete") endLine();
     else if (m.type === "error") { setStatus("error: " + m.message); console.error(m.message); }
   };
 }
