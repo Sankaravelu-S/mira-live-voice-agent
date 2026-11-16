@@ -31,11 +31,33 @@ TOOL_DECLARATIONS = [
 
 TRACKS = json.loads((Path(__file__).parent / "assets" / "tracks.json").read_text())
 
+def _norm(text: str) -> str:
+    """Lower-case, drop punctuation, collapse spaces: 'Porcelain,  Blue-Attic' -> 'porcelain blue attic'."""
+    return " ".join("".join(c if c.isalnum() else " " for c in text.lower()).split())
+
+
+def _score(q: str, field: str, weight: int) -> int:
+    """Two-way match: the query is inside the field, OR the field is inside the query."""
+    f = _norm(field)
+    return weight if f and (q in f or f in q) else 0
+
+
 def find_tracks(query: str) -> list[dict]:
-    """Match a mood, title or artist, case-insensitively."""
-    q = query.lower().strip()
-    return [t for t in TRACKS
-            if q in t["title"].lower() or q in t["artist"].lower() or q in t["mood"].lower()]
+    """Match a mood, title or artist. Best match first.
+
+    Works for 'porcelain', 'the blue attic', 'dream pop' AND for the long form the model
+    often sends, 'porcelain by the blue attic' (title and artist in one string).
+    """
+    q = _norm(query)
+    if not q:
+        return []
+    scored = []
+    for t in TRACKS:
+        s = _score(q, t["title"], 3) + _score(q, t["artist"], 2) + _score(q, t["mood"], 1)
+        if s:
+            scored.append((s, t))
+    scored.sort(key=lambda pair: -pair[0])  # stable: ties keep catalogue order
+    return [t for _, t in scored]
 
 def play_music(args: dict):
     query = args.get("query", "")

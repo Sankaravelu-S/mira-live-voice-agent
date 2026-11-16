@@ -1,12 +1,13 @@
 [project]
 name = "live-voice-agent"
 version = "0.1.0"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.14"
 dependencies = [
-    "google-genai>=3.1.0",
-    "fastapi>=0.162",
-    "uvicorn[standard]>=0.54",
-    "python-dotenv>=1.2",
+    "google-adk>=2.14.1",
+    "google-genai>=2.34.0",
+    "fastapi>=0.163.0",
+    "uvicorn[standard]>=0.54.0",
+    "python-dotenv>=1.2.0",
 ]
 
 [tool.uv]
