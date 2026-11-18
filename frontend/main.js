@@ -4,6 +4,28 @@
 
 const $ = (id) => document.getElementById(id);
 const orb = $("orb"), statusEl = $("status"), nowEl = $("nowplaying"), txEl = $("transcript");
+const timerEl = $("timer") || (() => {
+  const d = document.createElement("div");
+  d.id = "timer"; d.className = "timer";
+  nowEl.after(d);                                    // right under "now playing"
+  return d;
+})();                                        // STEP 5a
+// STEP 5b: the action-log panel. Use #actionlog from index.html, or build the panel
+// if this page doesn't have one (same lesson as #timer: never crash on a stale page).
+const actEl = $("actionlog") || (() => {
+  const box = document.createElement("div"); box.className = "actions";
+  box.innerHTML = '<div class="actions-title">action log</div><div id="actionlog"></div>';
+  document.body.appendChild(box);
+  return $("actionlog");
+})();
+// STEP 5c: the "quiet until ..." line, right under the sleep-timer line. Built here, so
+// index.html needs no change; it reuses the .timer style.
+const quietEl = $("quiet") || (() => {
+  const d = document.createElement("div");
+  d.id = "quiet"; d.className = "timer";
+  timerEl.after(d);
+  return d;
+})();
 const music = $("music");
 
 const BARGE_RMS = 0.02;
@@ -21,13 +43,6 @@ function setStatus(t) { statusEl.textContent = t; }
 
 let currentLine = null;   // the line we're still appending to
 let currentRole = null;   // who it belongs to: "user" or "mira"
-
-// function addLine(role, text) {
-//   const p = document.createElement("div");
-//   p.className = "line " + role;
-//   p.textContent = (role === "mira" ? "mira  " : "you  ") + text;
-//   txEl.appendChild(p); txEl.scrollTop = txEl.scrollHeight;
-// }
 
 function addLine(role, text) {
   if (currentLine && currentRole === role) {
@@ -48,24 +63,112 @@ function endLine() { currentLine = null; currentRole = null; }
 async function loadTracks() {
   try { tracks = await (await fetch("/assets/tracks.json")).json(); } catch { tracks = []; }
 }
-function startQueue(list) {
+function playAt(i) {                                   // play queue[i] and show it
+  const t = queue[i];
+  if (!t) return;
+  qi = i;
+  music.src = "/assets/" + t.file;
+  music.play().catch(() => { });
+  setNow(t);
+}
+function startQueue(list, start = 0) {                 // queue = list, starting at `start`
   queue = list.length ? list : tracks;
-  qi = 0;
-  if (queue.length) { music.src = "/assets/" + queue[0].file; music.volume = 1; music.play().catch(() => { }); setNow(queue[0]); }
+  if (!queue.length) return;
+  if (fading) cancelSleepTimer();                      // STEP 5a: new music during a fade → stop fading
+  music.volume = 1;
+  playAt(Math.min(Math.max(start, 0), queue.length - 1));
+}
+function nextTrack() {
+  if (!queue.length) { startQueue(tracks); return; }   // skip before anything played → start
+  playAt((qi + 1) % queue.length);
 }
 function setNow(t) { nowEl.textContent = t ? `now playing · ${t.title} — ${t.artist || ""}` : ""; }
 function handlePlay(cmd) {
-  if (cmd.action === "playlist") startQueue(tracks);                       // one vibe (all dream pop here)
+  if (cmd.action === "playlist") startQueue(tracks);
   else if (cmd.action === "track") {
-    const t = tracks.find((x) => x.title.toLowerCase().includes((cmd.value || "").toLowerCase()));
-    startQueue(t ? [t] : tracks);
-  } else if (cmd.action === "skip") { qi = (qi + 1) % Math.max(1, queue.length); if (queue[qi]) { music.src = "/assets/" + queue[qi].file; music.play().catch(() => { }); setNow(queue[qi]); } }
+    // The server sends the exact title it matched; keep the whole catalogue as the
+    // queue and START at that track, so "skip" moves on instead of restarting it.
+    const v = (cmd.value || "").toLowerCase();
+    const i = tracks.findIndex((x) => x.title.toLowerCase() === v);
+    startQueue(tracks, i >= 0 ? i : 0);
+  }
+  else if (cmd.action === "skip") nextTrack();
   else if (cmd.action === "pause") { music.paused ? music.play().catch(() => { }) : music.pause(); }
+  else if (cmd.action === "sleep_timer") setSleepTimer(Number(cmd.value));   // STEP 5a
+  else if (cmd.action === "stop") stopMusic();                               // STEP 5c
 }
+// Track finished → next one. Only fires if `loop` is removed from <audio> in index.html.
+music.addEventListener("ended", nextTrack);
+
 function duck() {                                                          // music down while Mira talks
+  if (fading) return;                                  // STEP 5a: don't fight the fade-out
   music.volume = 0.12;
   if (duckTimer) clearTimeout(duckTimer);
   duckTimer = setTimeout(() => { music.volume = 1; }, 450);
+}
+
+// ---------- STEP 5a: sleep timer ----------
+let sleepTimeout = null, fadeInterval = null, fading = false;
+function cancelSleepTimer() {
+  clearTimeout(sleepTimeout); clearInterval(fadeInterval);
+  sleepTimeout = fadeInterval = null; fading = false;
+  timerEl.textContent = "";
+}
+function setSleepTimer(minutes) {
+  if (!(minutes > 0)) return;                          // ignore 0, negative or not a number
+  cancelSleepTimer();                                  // a new timer replaces the old one
+  timerEl.textContent = `sleep timer · music fades out in ${minutes} min`;
+  sleepTimeout = setTimeout(fadeOut, minutes * 60 * 1000);
+}
+function fadeOut() {
+  sleepTimeout = null; fading = true;
+  if (duckTimer) { clearTimeout(duckTimer); duckTimer = null; }  // a pending duck would jump back to 1
+  timerEl.textContent = "sleep timer · fading out…";
+  fadeInterval = setInterval(() => {                   // ~5 s: 0.05 every 250 ms
+    music.volume = Math.max(0, music.volume - 0.05);
+    if (music.volume <= 0) {
+      clearInterval(fadeInterval); fadeInterval = null; fading = false;
+      music.pause();
+      music.volume = 1;                                // paused now; the next play is at normal volume
+      timerEl.textContent = "sleep timer · faded out. goodnight";
+    }
+  }, 250);
+}
+
+// ---------- STEP 5c: quiet mode (the SERVER decides; the browser only obeys and shows it) ----------
+function stopMusic() {                                 // a real stop: never resumes, unlike "pause"
+  if (fading) cancelSleepTimer();
+  music.pause();
+  music.volume = 1;
+}
+let quietTimeout = null;
+function showQuiet(m) {                                // {"type":"quiet","minutes":60,"until":"05:58 PM"}
+  clearTimeout(quietTimeout); quietTimeout = null;
+  const minutes = Number(m.minutes) || 0;
+  if (minutes > 0) {
+    quietEl.textContent = `quiet mode · no music until ${m.until || minutes + " min"}`;
+    // the server's quiet mode simply expires; clear our line around the same time
+    quietTimeout = setTimeout(() => { quietEl.textContent = ""; }, minutes * 60 * 1000);
+  } else {
+    quietEl.textContent = "";                          // minutes 0 = cleared
+  }
+}
+
+// ---------- STEP 5b: action log (every tool call passes the policy gate) ----------
+function addAction(m) {
+  const div = document.createElement("div");
+  div.className = "act " + (m.status || "");
+  const args = Object.entries(m.args || {}).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(", ");
+  const call = document.createElement("div");
+  call.textContent = `▸ ${m.tool}(${args})`;
+  const verdict = document.createElement("span");
+  verdict.className = "verdict";
+  verdict.textContent =
+    m.status === "blocked" ? `⛔ blocked · ${m.reason || ""}` :     // used from 5c
+      m.status === "rewritten" ? `✎ rewritten · ${m.reason || ""}` :  // used from 5d
+        "✓ allowed";
+  div.appendChild(call); div.appendChild(verdict);
+  actEl.appendChild(div); actEl.scrollTop = actEl.scrollHeight;
 }
 
 // ---------- voice playback (24k PCM from the server) ----------
@@ -101,6 +204,8 @@ function connect() {
     const m = JSON.parse(evt.data);
     if (m.type === "transcript") { if (m.role === "user") setOrb("thinking"); addLine(m.role, m.text); }
     else if (m.type === "play") handlePlay(m);
+    else if (m.type === "action") addAction(m);                            // STEP 5b
+    else if (m.type === "quiet") showQuiet(m);                             // STEP 5c
     else if (m.type === "interrupted") { stopVoice(); endLine(); }
     else if (m.type === "turn_complete") endLine();
     else if (m.type === "error") { setStatus("error: " + m.message); console.error(m.message); }
